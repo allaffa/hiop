@@ -642,10 +642,10 @@ template<class MEMBACKEND, class RAJAEXECPOL>
 void hiopMatrixRajaSparseTriplet<MEMBACKEND, RAJAEXECPOL>::copy_to(int* irow, int* jcol, double* val)
 {
   assert(irow && jcol && val);
-  auto& resmgr = umpire::ResourceManager::getInstance();
-  resmgr.copy(irow, iRow_);
-  resmgr.copy(jcol, jCol_);
-  resmgr.copy(val, values_);
+  copyFromDev();
+  std::copy_n(iRow_host_, nnz_, irow);
+  std::copy_n(jCol_host_, nnz_, jcol);
+  std::copy_n(values_host_, nnz_, val);
 }
 
 template<class MEMBACKEND, class RAJAEXECPOL>

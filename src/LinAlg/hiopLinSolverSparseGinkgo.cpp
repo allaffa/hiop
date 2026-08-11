@@ -71,6 +71,10 @@ std::shared_ptr<gko::matrix::Csr<double, int>> transferTripletToCSR(std::shared_
   // transfer triplet form to CSR form
   // note that input is in lower triangular triplet form. First part is the sparse matrix, and the 2nd part are the
   // additional diagonal elememts the 1st part is sorted by row
+  std::vector<int> rows(M_->numberOfNonzeros());
+  std::vector<int> cols(M_->numberOfNonzeros());
+  std::vector<double> vals(M_->numberOfNonzeros());
+  M_->copy_to(rows.data(), cols.data(), vals.data());
   int nnz_{0};
   auto kRowPtr_ = new int[n_ + 1]{0};
   {
@@ -80,9 +84,9 @@ std::shared_ptr<gko::matrix::Csr<double, int>> transferTripletToCSR(std::shared_
     // off-diagonal part
     kRowPtr_[0] = 0;
     for(int k = 0; k < M_->numberOfNonzeros() - n_; k++) {
-      if(M_->i_row()[k] != M_->j_col()[k]) {
-        kRowPtr_[M_->i_row()[k] + 1]++;
-        kRowPtr_[M_->j_col()[k] + 1]++;
+      if(rows[k] != cols[k]) {
+        kRowPtr_[rows[k] + 1]++;
+        kRowPtr_[cols[k] + 1]++;
         nnz_ += 2;
       }
     }
@@ -118,15 +122,15 @@ std::shared_ptr<gko::matrix::Csr<double, int>> transferTripletToCSR(std::shared_
     }
 
     for(int k = 0; k < M_->numberOfNonzeros() - n_; k++) {
-      rowID_tmp = M_->i_row()[k];
-      colID_tmp = M_->j_col()[k];
+      rowID_tmp = rows[k];
+      colID_tmp = cols[k];
       if(rowID_tmp == colID_tmp) {
         nnz_tmp = nnz_each_row_tmp[rowID_tmp] + kRowPtr_[rowID_tmp];
         jCol_[nnz_tmp] = colID_tmp;
-        kVal_[nnz_tmp] = M_->M()[k];
+        kVal_[nnz_tmp] = vals[k];
         index_covert_CSR2Triplet_[nnz_tmp] = k;
 
-        kVal_[nnz_tmp] += M_->M()[M_->numberOfNonzeros() - n_ + rowID_tmp];
+        kVal_[nnz_tmp] += vals[M_->numberOfNonzeros() - n_ + rowID_tmp];
         index_covert_extra_Diag2CSR_[rowID_tmp] = nnz_tmp;
 
         nnz_each_row_tmp[rowID_tmp]++;
@@ -134,12 +138,12 @@ std::shared_ptr<gko::matrix::Csr<double, int>> transferTripletToCSR(std::shared_
       } else {
         nnz_tmp = nnz_each_row_tmp[rowID_tmp] + kRowPtr_[rowID_tmp];
         jCol_[nnz_tmp] = colID_tmp;
-        kVal_[nnz_tmp] = M_->M()[k];
+        kVal_[nnz_tmp] = vals[k];
         index_covert_CSR2Triplet_[nnz_tmp] = k;
 
         nnz_tmp = nnz_each_row_tmp[colID_tmp] + kRowPtr_[colID_tmp];
         jCol_[nnz_tmp] = rowID_tmp;
-        kVal_[nnz_tmp] = M_->M()[k];
+        kVal_[nnz_tmp] = vals[k];
         index_covert_CSR2Triplet_[nnz_tmp] = k;
 
         nnz_each_row_tmp[rowID_tmp]++;
@@ -153,7 +157,7 @@ std::shared_ptr<gko::matrix::Csr<double, int>> transferTripletToCSR(std::shared_
         assert(nnz_each_row_tmp[i] == kRowPtr_[i + 1] - kRowPtr_[i] - 1);
         nnz_tmp = nnz_each_row_tmp[i] + kRowPtr_[i];
         jCol_[nnz_tmp] = i;
-        kVal_[nnz_tmp] = M_->M()[M_->numberOfNonzeros() - n_ + i];
+        kVal_[nnz_tmp] = vals[M_->numberOfNonzeros() - n_ + i];
         index_covert_CSR2Triplet_[nnz_tmp] = M_->numberOfNonzeros() - n_ + i;
         total_nnz_tmp += 1;
 
@@ -191,13 +195,17 @@ void update_matrix(hiopMatrixSparse* M_,
 {
   int n_ = mtx->get_size()[0];
   int nnz_ = mtx->get_num_stored_elements();
+  std::vector<int> rows(M_->numberOfNonzeros());
+  std::vector<int> cols(M_->numberOfNonzeros());
+  std::vector<double> vals(M_->numberOfNonzeros());
+  M_->copy_to(rows.data(), cols.data(), vals.data());
   auto values = host_mtx->get_values();
   for(int k = 0; k < nnz_; k++) {
-    values[k] = M_->M()[index_covert_CSR2Triplet_[k]];
+    values[k] = vals[index_covert_CSR2Triplet_[k]];
   }
   for(int i = 0; i < n_; i++) {
     if(index_covert_extra_Diag2CSR_[i] != -1) {
-      values[index_covert_extra_Diag2CSR_[i]] += M_->M()[M_->numberOfNonzeros() - n_ + i];
+      values[index_covert_extra_Diag2CSR_[i]] += vals[M_->numberOfNonzeros() - n_ + i];
     }
   }
   auto exec = mtx->get_executor();
@@ -329,11 +337,12 @@ bool hiopLinSolverSymSparseGinkgo::solve(hiopVector& x_)
 
   nlp_->runStats.linsolv.tmTriuSolves.start();
 
-  hiopVectorPar* x = dynamic_cast<hiopVectorPar*>(&x_);
-  assert(x != NULL);
-  hiopVectorPar* rhs = dynamic_cast<hiopVectorPar*>(x->new_copy());
-  double* dx = x->local_data();
-  double* drhs = rhs->local_data();
+  hiopVectorPar x(n_);
+  hiopVectorPar rhs(n_);
+  x_.copy_to_vectorpar(x);
+  rhs.copyFrom(x);
+  double* dx = x.local_data();
+  double* drhs = rhs.local_data();
   const auto size = gko::dim<2>{(long unsigned int)n_, 1};
   auto dense_x_host = vec::create(host, size, arr::view(host, n_, dx), 1);
   auto dense_x = vec::create(exec_, size);
@@ -346,8 +355,7 @@ bool hiopLinSolverSymSparseGinkgo::solve(hiopVector& x_)
   nlp_->runStats.linsolv.tmTriuSolves.stop();
 
   dense_x_host->copy_from(dense_x.get());
-  delete rhs;
-  rhs = nullptr;
+  x_.copy_from_vectorpar(x);
   return 1;
 }
 
