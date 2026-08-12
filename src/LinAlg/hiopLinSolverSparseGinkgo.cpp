@@ -220,7 +220,7 @@ std::shared_ptr<gko::Executor> create_exec(std::string executor_string)
   std::map<std::string, std::function<std::shared_ptr<gko::Executor>()>> exec_map{
     {"omp", [] { return gko::OmpExecutor::create(); }},
     {"cuda", [] { return gko::CudaExecutor::create(0, gko::ReferenceExecutor::create(), true); }},
-    {"hip", [] { return gko::HipExecutor::create(0, gko::ReferenceExecutor::create(), true); }},
+    {"hip", [] { return gko::HipExecutor::create(0, gko::ReferenceExecutor::create(), false); }},
     {"dpcpp", [] { return gko::DpcppExecutor::create(0, gko::ReferenceExecutor::create()); }},
     {"reference", [] { return gko::ReferenceExecutor::create(); }}};
 
